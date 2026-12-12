@@ -313,6 +313,52 @@
         <h2 class="chartTitle">Rentabilidad anual compuesta por ano (Integra vs Habitat)</h2>
         <svg id="annualBarsChart" class="barsSvg" viewBox="0 0 900 320" role="img" aria-label="Grafico de barras de rentabilidad anual compuesta por ano de AFP Integra"></svg>
       </section>
+
+      <section class="chartWrap">
+        <h2 class="chartTitle">Valor cuota promedio mensual - AFP Habitat</h2>
+        <div class="controls">
+          <div class="field">
+            <label for="quotaHabitatStartMonth">Mes inicio</label>
+            <select id="quotaHabitatStartMonth"></select>
+          </div>
+          <div class="field">
+            <label for="quotaHabitatStartYear">Ano inicio</label>
+            <select id="quotaHabitatStartYear"></select>
+          </div>
+          <div class="field">
+            <label for="quotaHabitatEndMonth">Mes fin</label>
+            <select id="quotaHabitatEndMonth"></select>
+          </div>
+          <div class="field">
+            <label for="quotaHabitatEndYear">Ano fin</label>
+            <select id="quotaHabitatEndYear"></select>
+          </div>
+        </div>
+        <svg id="quotaHabitatChart" class="barsSvg" viewBox="0 0 900 320" role="img" aria-label="Grafico de lineas del valor cuota promedio mensual de AFP Habitat"></svg>
+      </section>
+
+      <section class="chartWrap">
+        <h2 class="chartTitle">Valor cuota promedio mensual - AFP Integra</h2>
+        <div class="controls">
+          <div class="field">
+            <label for="quotaIntegraStartMonth">Mes inicio</label>
+            <select id="quotaIntegraStartMonth"></select>
+          </div>
+          <div class="field">
+            <label for="quotaIntegraStartYear">Ano inicio</label>
+            <select id="quotaIntegraStartYear"></select>
+          </div>
+          <div class="field">
+            <label for="quotaIntegraEndMonth">Mes fin</label>
+            <select id="quotaIntegraEndMonth"></select>
+          </div>
+          <div class="field">
+            <label for="quotaIntegraEndYear">Ano fin</label>
+            <select id="quotaIntegraEndYear"></select>
+          </div>
+        </div>
+        <svg id="quotaIntegraChart" class="barsSvg" viewBox="0 0 900 320" role="img" aria-label="Grafico de lineas del valor cuota promedio mensual de AFP Integra"></svg>
+      </section>
     </section>
   </main>
 
@@ -351,6 +397,22 @@
     const barsChart = document.getElementById("barsChart");
     const last12BarsChart = document.getElementById("last12BarsChart");
     const annualBarsChart = document.getElementById("annualBarsChart");
+    const quotaHabitatChart = document.getElementById("quotaHabitatChart");
+    const quotaIntegraChart = document.getElementById("quotaIntegraChart");
+    const quotaFilters = {
+      habitat: {
+        startMonth: document.getElementById("quotaHabitatStartMonth"),
+        startYear: document.getElementById("quotaHabitatStartYear"),
+        endMonth: document.getElementById("quotaHabitatEndMonth"),
+        endYear: document.getElementById("quotaHabitatEndYear")
+      },
+      integra: {
+        startMonth: document.getElementById("quotaIntegraStartMonth"),
+        startYear: document.getElementById("quotaIntegraStartYear"),
+        endMonth: document.getElementById("quotaIntegraEndMonth"),
+        endYear: document.getElementById("quotaIntegraEndYear")
+      }
+    };
 
     let rows = [];
     let habitatRows = [];
@@ -917,6 +979,112 @@
       return monthly;
     }
 
+    function buildMonthlyAverageQuota(text) {
+      const sums = new Map();
+
+      for (const r of parseCsv(text)) {
+        const [dd, mm, yyyy] = (r.fecha || "").split("/");
+        const quota = Number(r.valor_cuota);
+        if (!yyyy || !mm || Number.isNaN(quota) || quota <= 0) continue;
+
+        const month = mm.padStart(2, "0");
+        const key = `${yyyy}${month}`;
+        const acc = sums.get(key) || { year: yyyy, month, sum: 0, days: 0 };
+        acc.sum += quota;
+        acc.days += 1;
+        sums.set(key, acc);
+      }
+
+      return Array.from(sums.entries())
+        .sort(([a], [b]) => Number(a) - Number(b))
+        .map(([, d]) => ({ year: d.year, month: d.month, avg: d.sum / d.days, days: d.days }));
+    }
+
+    function buildQuotaFilters(filters, data) {
+      const years = Array.from(new Set(data.map(d => d.year))).sort((a, b) => Number(a) - Number(b));
+      const months = Object.keys(monthNames);
+      const options = values => values.map(value => `<option value="${value}">${value}</option>`).join("");
+
+      filters.startYear.innerHTML = options(years);
+      filters.endYear.innerHTML = options(years);
+      filters.startMonth.innerHTML = months.map(month => `<option value="${month}">${monthNames[month]}</option>`).join("");
+      filters.endMonth.innerHTML = months.map(month => `<option value="${month}">${monthNames[month]}</option>`).join("");
+
+      const first = data[0];
+      const last = data[data.length - 1];
+      filters.startYear.value = first.year;
+      filters.startMonth.value = first.month;
+      filters.endYear.value = last.year;
+      filters.endMonth.value = last.month;
+    }
+
+    function filterQuotaData(data, filters) {
+      const startKey = ymKey(filters.startYear.value, filters.startMonth.value);
+      const endKey = ymKey(filters.endYear.value, filters.endMonth.value);
+      return startKey <= endKey
+        ? data.filter(d => {
+          const key = ymKey(d.year, d.month);
+          return key >= startKey && key <= endKey;
+        })
+        : [];
+    }
+
+    function renderQuotaAverageChart(svgEl, data, style) {
+      if (!data.length) {
+        svgEl.innerHTML = `<text class="axisText" x="450" y="160" text-anchor="middle">No hay datos en el rango seleccionado</text>`;
+        return;
+      }
+
+      const w = 900;
+      const h = 320;
+      const m = { top: 20, right: 16, bottom: 44, left: 64 };
+      const cw = w - m.left - m.right;
+      const ch = h - m.top - m.bottom;
+
+      const vals = data.map(d => d.avg);
+      const vMin = Math.min(...vals);
+      const vMax = Math.max(...vals);
+      const pad = (vMax - vMin) * 0.08 || 1;
+      const minY = Math.max(0, vMin - pad);
+      const maxY = vMax + pad;
+
+      const yScale = v => m.top + ((maxY - v) / (maxY - minY)) * ch;
+      const xScale = i => m.left + (data.length === 1 ? cw / 2 : (i / (data.length - 1)) * cw);
+
+      let svg = "";
+      const ticks = 5;
+      for (let i = 0; i <= ticks; i++) {
+        const v = minY + ((maxY - minY) * i / ticks);
+        const y = yScale(v);
+        svg += `<line class="gridLine" x1="${m.left}" y1="${y.toFixed(2)}" x2="${(w - m.right)}" y2="${y.toFixed(2)}"></line>`;
+        svg += `<text class="axisText" x="8" y="${(y + 3).toFixed(2)}">${v.toFixed(2)}</text>`;
+      }
+
+      const points = data.map((d, i) => [xScale(i), yScale(d.avg)]);
+      const linePath = points.map((p, i) => `${i ? "L" : "M"}${p[0].toFixed(2)} ${p[1].toFixed(2)}`).join(" ");
+      const baseY = (m.top + ch).toFixed(2);
+      const areaPath = `${linePath} L${points[points.length - 1][0].toFixed(2)} ${baseY} L${points[0][0].toFixed(2)} ${baseY} Z`;
+
+      svg += `<path d="${areaPath}" fill="${style.positive}" opacity="0.12"></path>`;
+      svg += `<path d="${linePath}" fill="none" stroke="${style.positive}" stroke-width="2"></path>`;
+
+      const spanYears = Number(data[data.length - 1].year) - Number(data[0].year);
+      const yearStep = spanYears > 20 ? 5 : spanYears > 8 ? 2 : 1;
+      data.forEach((d, i) => {
+        if (d.month === "01" && Number(d.year) % yearStep === 0) {
+          svg += `<text class="axisText" x="${points[i][0].toFixed(2)}" y="${(h - 10).toFixed(2)}" text-anchor="middle">${d.year}</text>`;
+        }
+      });
+
+      data.forEach((d, i) => {
+        const [x, y] = points[i];
+        const label = `${monthNames[d.month]} ${d.year}: promedio ${d.avg.toFixed(4)} (${d.days} dias)`;
+        svg += `<circle cx="${x.toFixed(2)}" cy="${y.toFixed(2)}" r="5" fill="transparent"><title>${label}</title></circle>`;
+      });
+
+      svgEl.innerHTML = renderLegend(svg, w, [{ name: style.name, color: style.positive }]);
+    }
+
     async function init() {
       try {
         const [resIntegra, resHabitat] = await Promise.all([
@@ -941,11 +1109,38 @@
         renderBarsLast5Years();
         renderBarsLast12Months();
         renderAnnualBarsByYear();
+        const quotaData = {
+          habitat: buildMonthlyAverageQuota(textHabitat),
+          integra: buildMonthlyAverageQuota(textIntegra)
+        };
+        buildQuotaFilters(quotaFilters.habitat, quotaData.habitat);
+        buildQuotaFilters(quotaFilters.integra, quotaData.integra);
+
+        const renderQuotaCharts = () => {
+          renderQuotaAverageChart(
+            quotaHabitatChart,
+            filterQuotaData(quotaData.habitat, quotaFilters.habitat),
+            FUND_STYLES.habitat,
+            quotaFilters.habitat
+          );
+          renderQuotaAverageChart(
+            quotaIntegraChart,
+            filterQuotaData(quotaData.integra, quotaFilters.integra),
+            FUND_STYLES.integra,
+            quotaFilters.integra
+          );
+        };
+        renderQuotaCharts();
 
         startMonthSelect.addEventListener("change", renderPeriodAnnualized);
         startYearSelect.addEventListener("change", renderPeriodAnnualized);
         endMonthSelect.addEventListener("change", renderPeriodAnnualized);
         endYearSelect.addEventListener("change", renderPeriodAnnualized);
+        for (const filters of Object.values(quotaFilters)) {
+          for (const select of Object.values(filters)) {
+            select.addEventListener("change", renderQuotaCharts);
+          }
+        }
       } catch (err) {
         statusEl.textContent = "Error al cargar datos. Abre este HTML en un servidor local o en VS Code Live Preview.";
         console.error(err);
