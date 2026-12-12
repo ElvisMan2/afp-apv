@@ -227,6 +227,14 @@
       stroke-width: 1;
     }
 
+    .fitLine {
+      stroke: #16a34a;
+      stroke-width: 2;
+      stroke-dasharray: 3 4;
+      fill: none;
+      opacity: 0.95;
+    }
+
     @media (max-width: 640px) {
       .controls {
         grid-template-columns: 1fr;
@@ -1062,11 +1070,52 @@
 
       const points = data.map((d, i) => [xScale(i), yScale(d.avg)]);
       const linePath = points.map((p, i) => `${i ? "L" : "M"}${p[0].toFixed(2)} ${p[1].toFixed(2)}`).join(" ");
-      const baseY = (m.top + ch).toFixed(2);
-      const areaPath = `${linePath} L${points[points.length - 1][0].toFixed(2)} ${baseY} L${points[0][0].toFixed(2)} ${baseY} Z`;
 
-      svg += `<path d="${areaPath}" fill="${style.positive}" opacity="0.12"></path>`;
       svg += `<path d="${linePath}" fill="none" stroke="${style.positive}" stroke-width="2"></path>`;
+
+      if (data.length > 1) {
+        const n = data.length;
+        const center = (n - 1) / 2;
+        const sums = data.reduce((acc, d, i) => {
+          const x = i - center;
+          acc.x2 += x * x;
+          acc.x3 += x * x * x;
+          acc.x4 += x * x * x * x;
+          acc.y += d.avg;
+          acc.xy += x * d.avg;
+          acc.x2y += x * x * d.avg;
+          return acc;
+        }, { x2: 0, x3: 0, x4: 0, y: 0, xy: 0, x2y: 0 });
+        const matrix = [
+          [n, 0, sums.x2, sums.y],
+          [0, sums.x2, sums.x3, sums.xy],
+          [sums.x2, sums.x3, sums.x4, sums.x2y]
+        ];
+        for (let i = 0; i < 3; i++) {
+          let pivot = i;
+          for (let j = i + 1; j < 3; j++) {
+            if (Math.abs(matrix[j][i]) > Math.abs(matrix[pivot][i])) pivot = j;
+          }
+          [matrix[i], matrix[pivot]] = [matrix[pivot], matrix[i]];
+          if (Math.abs(matrix[i][i]) < 1e-12) continue;
+          for (let j = i + 1; j < 3; j++) {
+            const factor = matrix[j][i] / matrix[i][i];
+            for (let k = i; k < 4; k++) matrix[j][k] -= factor * matrix[i][k];
+          }
+        }
+        const coefficients = [0, 0, 0];
+        for (const i of [2, 1, 0]) {
+          let value = matrix[i][3];
+          for (let j = i + 1; j < 3; j++) value -= matrix[i][j] * coefficients[j];
+          coefficients[i] = Math.abs(matrix[i][i]) < 1e-12 ? 0 : value / matrix[i][i];
+        }
+        const fitPath = data.map((d, i) => {
+          const x = i - center;
+          const fitted = coefficients[0] + coefficients[1] * x + coefficients[2] * x * x;
+          return `${i ? "L" : "M"}${xScale(i).toFixed(2)} ${yScale(fitted).toFixed(2)}`;
+        }).join(" ");
+        svg += `<path class="fitLine" d="${fitPath}"><title>Ajuste polinomico cuadratico</title></path>`;
+      }
 
       const spanYears = Number(data[data.length - 1].year) - Number(data[0].year);
       const yearStep = spanYears > 20 ? 5 : spanYears > 8 ? 2 : 1;
@@ -1082,7 +1131,10 @@
         svg += `<circle cx="${x.toFixed(2)}" cy="${y.toFixed(2)}" r="5" fill="transparent"><title>${label}</title></circle>`;
       });
 
-      svgEl.innerHTML = renderLegend(svg, w, [{ name: style.name, color: style.positive }]);
+      svgEl.innerHTML = renderLegend(svg, w, [
+        { name: style.name, color: style.positive },
+        { name: "Ajuste polinomico", color: "#16a34a" }
+      ]);
     }
 
     async function init() {
